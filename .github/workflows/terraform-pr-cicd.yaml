@@ -7,7 +7,7 @@ on:
 
     paths:
       - '.github/workflows/terraform-pr-cicd.yaml'
-      - 'environments/**'
+      - 'environments/dev/vpc'
 
 permissions:
   contents: read
