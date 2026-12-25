@@ -1,11 +1,12 @@
 name: Terraform Apply Pipeline
 
 on:
-  push:
+  pull_request:
     branches:
       - master
     paths:
       - 'environments/**'
+      - '.github/workflows/terraform-apply-cicd.yaml'
 
 permissions:
   contents: read
