@@ -102,11 +102,13 @@ jobs:
 
           terraform show -json tfplan > tfplan.json
 
+          
+
       - name: Generate detailed plan summary
         working-directory: ${{ env.WORKING_DIRECTORY }}
         run: |
           jq -r '
-            def label($actions):
+            def action_name($actions):
               if $actions == ["create"] then "Create"
               elif $actions == ["update"] then "Update"
               elif $actions == ["delete"] then "Delete"
@@ -133,7 +135,7 @@ jobs:
                 (
                   $changes
                   | sort_by(.address)
-                  | map("| \(label(.change.actions)) | `\(.address)` |")
+                  | map("| \(action_name(.change.actions)) | `\(.address)` |")
                   | join("\n")
                 )
               end
