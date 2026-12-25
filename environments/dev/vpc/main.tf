@@ -13,7 +13,7 @@ provider "aws" {
 }
 
 module "aws_modules_networking_vpc" {
-  source = "git::https://github.com/thehulkhunts/aws-terraform-modules-releaser.git?ref=6a445ce9bf2dd835b80407668436920a5eeb899d"
+  source = "git::https://github.com/thehulkhunts/aws-terraform-modules-releaser.git?ref=aws/modules/networking/vpc/v1.1.0"
    
   vpc_cidr             = var.vpc_cidr
   environment          = var.environment
@@ -25,7 +25,7 @@ module "aws_modules_networking_vpc" {
 }
 
 module "aws_modules_networking_security_groups" {
-  source          = "git::https://github.com/thehulkhunts/aws-terraform-modules-releaser.git?ref=6a445ce9bf2dd835b80407668436920a5eeb899d"
+  source          = "git::https://github.com/thehulkhunts/aws-terraform-modules-releaser.git?ref=aws/modules/networking/security_groups/v1.3.0"
 
   security_groups = var.security_groups
   tags            = var.common_tags
