@@ -29,6 +29,6 @@ module "aws_modules_networking_security_groups" {
 
   security_groups = var.security_groups
   tags            = var.common_tags
-  vpc_id          =  module.aws_modules_networking_vpc.output.vpc_id
+  vpc_id          =  "module.aws_modules_networking_vpc.output.vpc_id"
   
 }
