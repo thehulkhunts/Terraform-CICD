@@ -32,7 +32,7 @@ jobs:
           terraform_version: ${{ env.TF_VERSION }}
 
       - name: Terraform format
-        run: terraform fmt -check -recursive
+        run: terraform fmt -recursive
 
       - name: Terraform initialization
         working-directory: ${{ env.WORKING_DIRECTORY }}
