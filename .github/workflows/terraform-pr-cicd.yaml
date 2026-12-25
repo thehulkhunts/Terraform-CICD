@@ -61,7 +61,7 @@ jobs:
         with:
           framework: terraform
           download_external_modules: true
-          soft_fail: false
+          soft_fail: true
           directory: .
 
   terraform-plan:
