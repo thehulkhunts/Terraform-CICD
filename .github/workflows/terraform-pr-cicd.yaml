@@ -1,0 +1,171 @@
+name: Terraform-pr-cicd
+
+on:
+  pull_request:
+    branches:
+      - master
+
+    paths:
+      - '.github/workflows/terraform-pr-cicd.yaml'
+      - 'environments/**'
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+env:
+  TF_VERSION: "1.9.8"
+  AWS_REGION: "ap-south-1"
+  WORKING_DIRECTORY: "environments/dev/vpc"
+
+jobs:
+  terraform-validation:
+    name: Terraform validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: checkout sourcecode
+        uses: actions/checkout@v4
+
+      - name: setup terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform format
+        run: |
+          terraform format -check -recursive
+
+      - name: Terraform Initialization
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: |
+          terraform init -backend=false -input=false
+
+      - name: Terraform validation
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: |
+          terraform validate 
+
+      - name: Terraform Linting
+        uses: terraform-linters/setup-tflint@v4
+
+      - name: tflint
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: |
+          tflint --init
+          tflint
+
+      - name: checkov security scan
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          framework: terraform
+          soft_fail: false
+
+  terraform-plan:
+    name: Terraform plan
+    runs-on: ubuntu-latest
+    needs: terraform-validation
+
+    # Skip AWS authentication for fork PRs.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+
+    steps:
+      - name: checkout sourcecode
+        uses: actions/checkout@v4
+
+      - name: setup terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: configure aws credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Verify AWS authentication.
+      - name: Verify AWS Identity
+        run: aws sts get-caller-identity
+
+      - name: terraform init
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: |
+          terraform init -input=false
+
+      - name: terraform plan
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: |
+          terraform plan \
+            -var-file=dev.tfvars \
+            -input=false \
+            -no-color \
+            -out=tfplan
+          terraform show -json tfplan > tfplan.json
+
+      - name: Generate Plan Summary
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: |
+          jq -r '
+            [.resource_changes[]?.change.actions] |
+            {
+              add: map(select(index("create") != null)) | length,
+              change: map(select(index("update") != null)) | length,
+              destroy: map(select(index("delete") != null)) | length
+            } |
+            "### Terraform Plan Summary\n\n" +
+            "- Resources to add: **" + (.add|tostring) + "**\n" +
+            "- Resources to change: **" + (.change|tostring) + "**\n" +
+            "- Resources to destroy: **" + (.destroy|tostring) + "**"
+          ' tfplan.json > plan-summary.md
+
+      - name: Publish Plan Summary to PR
+        uses: actions/github-script@v7
+        env:
+          SUMMARY_FILE: environments/dev/vpc/plan-summary.md
+        with:
+          script: |
+            const fs = require('fs');
+
+            const marker = '<!-- terraform-plan-summary -->';
+            const summary = fs.readFileSync(
+              process.env.SUMMARY_FILE, 'utf8'
+            );
+
+            const body = marker + '\n' + summary;
+
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+
+            const comments = await github.rest.issues.listComments({
+              owner,
+              repo,
+              issue_number
+            });
+
+            const existing = comments.data.find(
+              comment => comment.body.includes(marker)
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body
+              });
+            } 
+
+
+
+
+
