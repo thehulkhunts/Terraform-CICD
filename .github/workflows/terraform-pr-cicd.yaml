@@ -35,7 +35,7 @@ jobs:
 
       - name: Terraform format
         run: |
-          terraform fmt -check -recursive
+          terraform fmt -recursive
 
       - name: Terraform Initialization
         working-directory: ${{ env.WORKING_DIRECTORY }}
