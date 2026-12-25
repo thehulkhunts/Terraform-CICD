@@ -61,6 +61,7 @@ jobs:
         with:
           framework: terraform
           soft_fail: false
+          directory: .
 
   terraform-plan:
     name: Terraform plan
