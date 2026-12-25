@@ -1,0 +1,203 @@
+name: Terraform-pr-cicd
+
+on:
+  pull_request:
+    branches:
+      - master
+    paths:
+      - '.github/workflows/terraform-pr-cicd.yaml'
+      - 'environments/dev/vpc/**'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  TF_VERSION: "1.17.3"
+  AWS_REGION: "ap-south-1"
+  WORKING_DIRECTORY: "environments/dev/vpc"
+
+jobs:
+  terraform-validation:
+    name: Terraform validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform format
+        run: terraform fmt -recursive
+
+      - name: Terraform initialization
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform validation
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: terraform validate
+
+      - name: Setup TFLint
+        uses: terraform-linters/setup-tflint@v4
+
+      - name: Run TFLint
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: |
+          tflint --init
+          tflint
+
+      - name: Checkov security scan
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          framework: terraform
+          directory: .
+          download_external_modules: true
+          skip_check: CKV_TF_1
+          soft_fail: true
+
+  terraform-plan:
+    name: Terraform plan
+    runs-on: ubuntu-latest
+    needs: terraform-validation
+
+    # Skip AWS authentication for fork PRs.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Terraform init
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: terraform init -input=false
+
+      - name: Terraform plan
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: |
+          terraform plan \
+            -var-file=dev.tfvars \
+            -input=false \
+            -no-color \
+            -out=tfplan
+
+          terraform show -json tfplan > tfplan.json
+
+          
+
+      - name: Generate detailed plan summary
+        working-directory: ${{ env.WORKING_DIRECTORY }}
+        run: |
+          jq -r '
+            def action_name($actions):
+              if $actions == ["create"] then "Create"
+              elif $actions == ["update"] then "Update"
+              elif $actions == ["delete"] then "Delete"
+              elif $actions == ["delete", "create"] then "Replace"
+              elif $actions == ["create", "delete"] then "Replace"
+              elif $actions == ["read"] then "Read"
+              elif $actions == ["no-op"] then "No changes"
+              else ($actions | join(", "))
+              end;
+
+            (.resource_changes // []) as $changes
+            |
+            "### Terraform Plan Summary\n\n" +
+            "- Resources to add: **\($changes | map(select(.change.actions == ["create"])) | length)**\n" +
+            "- Resources to change: **\($changes | map(select(.change.actions == ["update"])) | length)**\n" +
+            "- Resources to destroy: **\($changes | map(select(.change.actions == ["delete"])) | length)**\n" +
+            "- Resources to replace: **\($changes | map(select(.change.actions == ["delete", "create"] or .change.actions == ["create", "delete"])) | length)**\n\n" +
+            "### Detailed Resource Changes\n\n" +
+            (
+              if ($changes | length) == 0 then
+                "No resource changes."
+              else
+                "| Action | Resource Address |\n|---|---|\n" +
+                (
+                  $changes
+                  | sort_by(.address)
+                  | map("| \(action_name(.change.actions)) | `\(.address)` |")
+                  | join("\n")
+                )
+              end
+            )
+          ' tfplan.json > plan-summary.md
+
+      - name: Publish Terraform plan to PR
+        uses: actions/github-script@v7
+        env:
+          SUMMARY_FILE: environments/dev/vpc/plan-summary.md
+        with:
+          script: |
+            const fs = require('fs');
+
+            const marker = '<!-- terraform-plan-summary -->';
+            const summary = fs.readFileSync(
+              process.env.SUMMARY_FILE,
+              'utf8'
+            );
+
+            const maxLength = 60000;
+            const suffix = '\n\n_Comment truncated because the Terraform plan is too large._';
+
+            const content = summary.length > maxLength
+              ? summary.slice(0, maxLength - suffix.length) + suffix
+              : summary;
+
+            const body = marker + '\n' + content;
+
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              {
+                owner,
+                repo,
+                issue_number,
+                per_page: 100
+              }
+            );
+
+            const existing = comments.find(
+              comment => comment.body.includes(marker)
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body
+              });
+
+              console.log('Updated existing Terraform plan comment.');
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number,
+                body
+              });
+
+              console.log('Created Terraform plan comment.');
+            }
